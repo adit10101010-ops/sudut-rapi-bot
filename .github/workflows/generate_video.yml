@@ -1,0 +1,36 @@
+name: Generate Affiliate Video
+
+on:
+  repository_dispatch:
+    types: [generate_video]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install FFmpeg, ImageMagick & Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg imagemagick
+          sudo sed -i 's/rights="none" pattern="@\*"/rights="read|write" pattern="@*"/' /etc/ImageMagick-6/policy.xml
+          pip install -r requirements.txt
+
+      - name: Run Affiliate Maker
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PAYLOAD_DATA: ${{ toJson(github.event.client_payload) }}
+        run: python affiliate_maker.py
+
+      - name: Upload Video Result
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-sudut-rapi
+          path: video_sudut_rapi.mp4
