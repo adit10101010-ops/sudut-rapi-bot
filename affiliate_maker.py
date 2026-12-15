@@ -1,396 +1,154 @@
-<!DOCTYPE html>
-<html lang="id">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sudut Rapi • Auto Video Affiliate</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-  <style>
-    body {
-      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      background-color: #f5f0eb;
-      color: #3e3228;
-      max-width: 560px;
-      margin: 40px auto;
-      padding: 20px;
-    }
-    .card {
-      background: #ffffff;
-      padding: 28px;
-      border-radius: 16px;
-      box-shadow: 0 4px 15px rgba(0,0,0,0.06);
-    }
-    h2 { margin-top: 0; color: #3e3228; }
-    p.sub { color: #7a6858; font-size: 14px; margin-top: -8px; margin-bottom: 20px; }
-    label { display: block; font-weight: 600; margin-bottom: 8px; font-size: 14px; }
-    input[type="password"], input[type="file"] {
-      width: 100%;
-      padding: 12px;
-      border: 1px solid #d6ccc2;
-      border-radius: 10px;
-      box-sizing: border-box;
-      font-size: 14px;
-      background: #fff;
-    }
-    .preview-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 10px;
-      margin-top: 14px;
-    }
-    .preview-grid img, .preview-grid video {
-      width: 100%;
-      height: 115px;
-      object-fit: cover;
-      border-radius: 8px;
-      border: 1px solid #e3d5ca;
-      background: #000;
-    }
-    button {
-      margin-top: 22px;
-      width: 100%;
-      padding: 15px;
-      background-color: #6b5344;
-      color: white;
-      border: none;
-      border-radius: 10px;
-      font-size: 16px;
-      font-weight: bold;
-      cursor: pointer;
-    }
-    button:hover { background-color: #523e32; }
-    button:disabled { background-color: #b5a89e; cursor: not-allowed; }
-    .status {
-      margin-top: 16px;
-      padding: 14px;
-      border-radius: 10px;
-      font-size: 14px;
-      display: none;
-      word-break: break-word;
-    }
-    .token-box {
-      background: #faf6f2;
-      padding: 12px;
-      border-radius: 10px;
-      border: 1px dashed #c8b6a6;
-      margin-bottom: 18px;
-    }
-    .result-box {
-      display: none;
-      margin-top: 20px;
-      padding: 18px;
-      background: #faf6f2;
-      border: 1px solid #d6ccc2;
-      border-radius: 12px;
-    }
-    .result-box video {
-      width: 100%;
-      max-height: 420px;
-      border-radius: 10px;
-      background: #000;
-      margin-bottom: 12px;
-    }
-    .btn-download {
-      display: block;
-      text-align: center;
-      background-color: #2e7d32;
-      color: white;
-      text-decoration: none;
-      padding: 13px;
-      border-radius: 10px;
-      font-weight: bold;
-      font-size: 15px;
-    }
-    .btn-download:hover { background-color: #1b5e20; }
-    .history-section {
-      margin-top: 25px;
-      border-top: 1px solid #e3d5ca;
-      padding-top: 15px;
-    }
-    .history-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 10px 12px;
-      background: #faf6f2;
-      border-radius: 8px;
-      margin-top: 8px;
-      font-size: 13px;
-    }
-    .btn-small {
-      width: auto;
-      margin: 0;
-      padding: 6px 12px;
-      font-size: 12px;
-      background-color: #6b5344;
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h2>🏡 Sudut Rapi • Auto Video</h2>
-    <p class="sub">Cukup unggah foto atau video produk — naskah & suara diisi otomatis oleh AI.</p>
-    
-    <div class="token-box">
-      <label style="margin-top:0;">GitHub Personal Access Token (Tersimpan otomatis):</label>
-      <input type="password" id="ghToken" placeholder="ghp_xxxxxxxxxxxx" />
-    </div>
+import os
+import json
+import time
+import requests
+import edge_tts
+import asyncio
+from PIL import Image
+from moviepy.editor import (
+    VideoFileClip, ImageClip, AudioFileClip,
+    CompositeVideoClip, TextClip, concatenate_videoclips
+)
+from google import genai
 
-    <label>Pilih Foto atau Video Produk (2–5 file):</label>
-    <input type="file" id="mediaInput" accept="image/*,video/mp4,video/*" multiple />
-    <div class="preview-grid" id="previewGrid"></div>
+# 1. AMBIL DAFTAR FILE MEDIA DARI DASHBOARD
+payload = json.loads(os.getenv("PAYLOAD_DATA", "{}"))
+media_urls = payload.get("media", [])
 
-    <button id="submitBtn" onclick="triggerWorkflow()">🚀 Buat Video Otomatis Sekarang</button>
-    <div class="status" id="statusBox"></div>
+if not media_urls:
+    raise ValueError("Tidak ada foto atau video yang dikirim!")
 
-    <div class="result-box" id="resultBox">
-      <h3 style="margin-top:0;">🎉 Video Affiliate Siap Diunduh!</h3>
-      <video id="videoPreview" controls></video>
-      <a id="downloadLink" class="btn-download" download="video_sudut_rapi.mp4">⬇️ Download Video MP4</a>
-    </div>
+W, H = 1080, 1920
+local_files = []
+gemini_inputs = []
 
-    <div class="history-section">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong>📂 Riwayat Video Selesai</strong>
-        <button class="btn-small" onclick="loadRecentRuns()">🔄 Cek Daftar Terbaru</button>
-      </div>
-      <div id="historyList" style="margin-top:8px; font-size:13px; color:#6e5d4f;">
-        Klik "Cek Daftar Terbaru" untuk mengunduh video yang sudah selesai diproses.
-      </div>
-    </div>
-  </div>
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
-  <script>
-    const OWNER = "adit10101010-ops";
-    const REPO = "sudut-rapi-bot";
-    let selectedFiles = [];
-    let pollTimer = null;
+# 2. UNDUH MEDIA & SIAPKAN UNTUK DILIHAT LANGSUNG OLEH GEMINI VISION
+for i, url in enumerate(media_urls):
+    is_video = url.lower().endswith((".mp4", ".mov", ".webm"))
+    ext = ".mp4" if is_video else ".jpg"
+    local_path = f"input_{i}{ext}"
 
-    const tokenInput = document.getElementById("ghToken");
-    tokenInput.value = localStorage.getItem("sudut_rapi_gh_token") || "";
-    tokenInput.addEventListener("change", () => {
-      localStorage.setItem("sudut_rapi_gh_token", tokenInput.value.trim());
-    });
+    resp = requests.get(url, timeout=30)
+    with open(local_path, "wb") as f:
+        f.write(resp.content)
 
-    document.getElementById("mediaInput").addEventListener("change", function(e) {
-      selectedFiles = Array.from(e.target.files).slice(0, 5);
-      const grid = document.getElementById("previewGrid");
-      grid.innerHTML = "";
+    local_files.append((local_path, is_video))
 
-      for (const file of selectedFiles) {
-        const url = URL.createObjectURL(file);
-        if (file.type.startsWith("video/")) {
-          const vid = document.createElement("video");
-          vid.src = url;
-          vid.muted = true;
-          grid.appendChild(vid);
-        } else {
-          const img = document.createElement("img");
-          img.src = url;
-          grid.appendChild(img);
-        }
-      }
-    });
+    if is_video:
+        # Upload video ke Gemini File API agar AI bisa menonton isinya
+        uploaded = client.files.upload(file=local_path)
+        while uploaded.state.name == "PROCESSING":
+            time.sleep(2)
+            uploaded = client.files.get(name=uploaded.name)
+        gemini_inputs.append(uploaded)
+    else:
+        # Buka foto langsung dengan PIL untuk dibaca Gemini Vision
+        img = Image.open(local_path).convert("RGB")
+        gemini_inputs.append(img)
 
-    function fileToBase64(file) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.readAsDataURL(file);
-        reader.onload = () => resolve(reader.result.split(",")[1]);
-        reader.onerror = (err) => reject(err);
-      });
-    }
+# 3. GEMINI VISION: ANALISIS PRODUK DARI VISUAL & BUAT NASKAH OTOMATIS
+prompt = f"""
+Lihat dan analisis foto/video produk yang dilampirkan ini secara detail (jenis produk, fungsi, desain, warna, dan manfaatnya untuk merapikan rumah).
+Buat naskah video TikTok Affiliate (gaya soft-selling, santai, ramah, relatable, durasi sekitar 15-25 detik) untuk akun 'Sudut Rapi':
+Jumlah Klip Visual: {len(local_files)}
 
-    async function uploadToGitHub(file, index, token, batchId) {
-      const base64Content = await fileToBase64(file);
-      const ext = file.type.startsWith("video/") ? "mp4" : "jpg";
-      const filePath = `temp_images/${batchId}_${index}.${ext}`;
+Format output HARUS JSON murni dengan struktur persis seperti ini:
+{{
+  "voice_over_script": "Teks narasi lengkap berbahasa Indonesia kasual untuk dibaca narator. Awali dengan hook masalah rumah yang berantakan/sempit, jelaskan produk yang terlihat di video/foto ini sebagai solusinya, sebutkan keunggulannya secara natural tanpa menyebut harga spesifik, dan akhiri dengan ajakan cek keranjang kuning.",
+  "scene_texts": [
+    "Teks singkat 3-5 kata untuk klip ke-1",
+    "Teks singkat 3-5 kata untuk klip ke-2"
+  ],
+  "tiktok_caption": "Caption menarik untuk postingan TikTok lengkap dengan hashtag relevan seperti #sudutrapi #perabotrumah #racunshopee #homeorganizer"
+}}
+Pastikan jumlah item di 'scene_texts' sama persis dengan jumlah media ({len(local_files)}).
+"""
 
-      const res = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/${filePath}`, {
-        method: "PUT",
-        headers: {
-          "Accept": "application/vnd.github+json",
-          "Authorization": `Bearer ${token}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          message: `Upload media ${batchId}_${index}`,
-          content: base64Content
-        })
-      });
+response = client.models.generate_content(
+    model="gemini-3.5-flash-lite",
+    contents=[*gemini_inputs, prompt],
+    config={"response_mime_type": "application/json"}
+)
+script_data = json.loads(response.text)
 
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.message || "Gagal mengunggah file ke GitHub");
-      }
+print("=== CAPTION TIKTOK SIAP SALIN ===")
+print(script_data.get("tiktok_caption", ""))
+print("=================================")
 
-      return `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/${filePath}`;
-    }
+# 4. EDGE-TTS: GENERATE SUARA NARASI (VOICE-OVER)
+VOICE = "id-ID-GadisNeural"
 
-    async function triggerWorkflow() {
-      const token = tokenInput.value.trim();
-      const statusBox = document.getElementById("statusBox");
-      const btn = document.getElementById("submitBtn");
+async def generate_speech(text, output_filename):
+    communicate = edge_tts.Communicate(text, VOICE, rate="+8%")
+    await communicate.save(output_filename)
 
-      if (!token) return alert("Masukkan GitHub Token terlebih dahulu!");
-      if (selectedFiles.length === 0) return alert("Pilih minimal 1 foto atau video!");
+audio_path = "voiceover.mp3"
+asyncio.run(generate_speech(script_data["voice_over_script"], audio_path))
 
-      btn.disabled = true;
-      btn.innerText = "⏳ Mengunggah File...";
-      document.getElementById("resultBox").style.display = "none";
-      statusBox.style.display = "block";
-      statusBox.style.background = "#fff3cd";
+# 5. RAKIT VIDEO VERTIKAL FULL-SCREEN (1080x1920) DARI FOTO MAUPUN VIDEO
+audio_clip = AudioFileClip(audio_path)
+total_duration = audio_clip.duration
+num_clips = len(local_files)
+target_scene_dur = total_duration / num_clips
 
-      try {
-        const batchId = Date.now();
-        const uploadedUrls = [];
+final_clips = []
 
-        for (let i = 0; i < selectedFiles.length; i++) {
-          statusBox.innerText = `Mengunggah file ke-${i + 1} dari ${selectedFiles.length}...`;
-          const rawUrl = await uploadToGitHub(selectedFiles[i], i, token, batchId);
-          uploadedUrls.push(rawUrl);
-        }
+def fit_fullscreen(clip):
+    clip_ratio = clip.w / clip.h
+    target_ratio = W / H
+    if clip_ratio > target_ratio:
+        new_w = int(clip.h * target_ratio)
+        x_center = clip.w / 2
+        clip = clip.crop(x1=x_center - new_w / 2, x2=x_center + new_w / 2)
+    else:
+        new_h = int(clip.w / target_ratio)
+        y_center = clip.h / 2
+        clip = clip.crop(y1=y_center - new_h / 2, y2=y_center + new_h / 2)
+    return clip.resize((W, H))
 
-        statusBox.innerText = "AI sedang menganalisis produk & merakit video...";
-        const triggerTime = new Date().toISOString();
+for i, (path, is_video) in enumerate(local_files):
+    if is_video:
+        clip = VideoFileClip(path).without_audio()
+        if clip.duration >= target_scene_dur:
+            clip = clip.subclip(0, target_scene_dur)
+        else:
+            loops = int(target_scene_dur // clip.duration) + 1
+            clip = concatenate_videoclips([clip] * loops).subclip(0, target_scene_dur)
+        clip = fit_fullscreen(clip)
+    else:
+        clip = ImageClip(path).set_duration(target_scene_dur)
+        clip = fit_fullscreen(clip)
+        clip = clip.resize(lambda t: 1.0 + 0.05 * (t / target_scene_dur))
 
-        const response = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/dispatches`, {
-          method: "POST",
-          headers: {
-            "Accept": "application/vnd.github+json",
-            "Authorization": `Bearer ${token}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            event_type: "generate_video",
-            client_payload: {
-              media: uploadedUrls
-            }
-          })
-        });
+    scene_texts = script_data.get("scene_texts", [])
+    scene_text = scene_texts[i] if i < len(scene_texts) else ""
 
-        if (response.status === 204) {
-          statusBox.innerHTML = `⏳ <b>AI sedang bekerja...</b> Menganalisis gambar/video, menulis naskah jualan, mengisi suara, & merender video (±1-2 menit).`;
-          startPolling(token, triggerTime);
-        } else {
-          const err = await response.text();
-          throw new Error(`HTTP ${response.status}: ${err}`);
-        }
-      } catch (error) {
-        statusBox.style.background = "#f8d7da";
-        statusBox.innerText = "❌ Gagal: " + error.message;
-        btn.disabled = false;
-        btn.innerText = "🚀 Buat Video Otomatis Sekarang";
-      }
-    }
+    if scene_text:
+        txt_clip = TextClip(
+            scene_text,
+            fontsize=54,
+            color='white',
+            font='DejaVu-Sans-Bold',
+            bg_color='#3E3228',
+            size=(900, None),
+            method='caption'
+        ).set_duration(target_scene_dur).set_position(('center', 1420))
+        scene_clip = CompositeVideoClip([clip, txt_clip], size=(W, H))
+    else:
+        scene_clip = clip
 
-    function startPolling(token, triggerTime) {
-      if (pollTimer) clearInterval(pollTimer);
-      const statusBox = document.getElementById("statusBox");
-      const btn = document.getElementById("submitBtn");
+    final_clips.append(scene_clip)
 
-      pollTimer = setInterval(async () => {
-        try {
-          const res = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/actions/runs?per_page=5`, {
-            headers: {
-              "Accept": "application/vnd.github+json",
-              "Authorization": `Bearer ${token}`
-            }
-          });
-          const data = await res.json();
-          const run = (data.workflow_runs || []).find(r => new Date(r.created_at) >= new Date(Date.parse(triggerTime) - 10000));
+video = concatenate_videoclips(final_clips, method="compose").set_audio(audio_clip)
 
-          if (run) {
-            if (run.status === "completed") {
-              clearInterval(pollTimer);
-              btn.disabled = false;
-              btn.innerText = "🚀 Buat Video Otomatis Sekarang";
-
-              if (run.conclusion === "success") {
-                statusBox.style.background = "#d1e7dd";
-                statusBox.innerHTML = `✅ <b>Selesai!</b> Sedang menyiapkan pratinjau & tombol unduh...`;
-                await downloadArtifactAndPreview(run.id, token, `sudut_rapi_${run.run_number}`);
-                statusBox.innerHTML = `✅ <b>Video selesai dirakit!</b> Silakan putar atau unduh di bawah.`;
-                loadRecentRuns();
-              } else {
-                statusBox.style.background = "#f8d7da";
-                statusBox.innerHTML = `❌ Proses gagal di server (${run.conclusion}). Cek log di <a href="${run.html_url}" target="_blank">GitHub Actions</a>.`;
-              }
-            } else {
-              statusBox.innerHTML = `⏳ <b>Status server: ${run.status}...</b> AI sedang membaca produk & merakit video...`;
-            }
-          }
-        } catch (e) {
-          console.error(e);
-        }
-      }, 5000);
-    }
-
-    async function downloadArtifactAndPreview(runId, token, fileNamePrefix = "video_sudut_rapi") {
-      const artRes = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/actions/runs/${runId}/artifacts`, {
-        headers: {
-          "Accept": "application/vnd.github+json",
-          "Authorization": `Bearer ${token}`
-        }
-      });
-      const artData = await artRes.json();
-      const artifact = (artData.artifacts || [])[0];
-      if (!artifact) return alert("File video tidak ditemukan di artifacts.");
-
-      const zipRes = await fetch(artifact.archive_download_url, {
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-      const zipBlob = await zipRes.blob();
-      const zip = await JSZip.loadAsync(zipBlob);
-      const mp4File = Object.values(zip.files).find(f => f.name.endsWith(".mp4"));
-      if (!mp4File) return alert("File MP4 tidak ditemukan dalam arsip.");
-
-      const mp4Blob = await mp4File.async("blob");
-      const videoUrl = URL.createObjectURL(new Blob([mp4Blob], { type: "video/mp4" }));
-
-      const resultBox = document.getElementById("resultBox");
-      const videoPreview = document.getElementById("videoPreview");
-      const downloadLink = document.getElementById("downloadLink");
-
-      videoPreview.src = videoUrl;
-      downloadLink.href = videoUrl;
-      downloadLink.download = `${fileNamePrefix}.mp4`;
-      resultBox.style.display = "block";
-      resultBox.scrollIntoView({ behavior: "smooth" });
-    }
-
-    async function loadRecentRuns() {
-      const token = tokenInput.value.trim();
-      if (!token) return alert("Masukkan GitHub Token dulu!");
-      const listEl = document.getElementById("historyList");
-      listEl.innerText = "Memuat daftar video...";
-
-      const res = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/actions/runs?per_page=5`, {
-        headers: {
-          "Accept": "application/vnd.github+json",
-          "Authorization": `Bearer ${token}`
-        }
-      });
-      const data = await res.json();
-      const runs = (data.workflow_runs || []).filter(r => r.conclusion === "success");
-
-      if (runs.length === 0) {
-        listEl.innerText = "Belum ada video yang selesai diproses.";
-        return;
-      }
-
-      listEl.innerHTML = "";
-      runs.forEach((run) => {
-        const timeStr = new Date(run.created_at).toLocaleString("id-ID");
-        const item = document.createElement("div");
-        item.className = "history-item";
-        item.innerHTML = `
-          <span>🎬 Video #${run.run_number} (${timeStr})</span>
-          <button class="btn-small" onclick="downloadArtifactAndPreview(${run.id}, '${token}', 'sudut_rapi_${run.run_number}')">⬇️ Download</button>
-        `;
-        listEl.appendChild(item);
-      });
-    }
-  </script>
-</body>
-</html>
+output_video_path = "video_sudut_rapi.mp4"
+video.write_videofile(
+    output_video_path,
+    fps=24,
+    codec="libx264",
+    audio_codec="aac",
+    temp_audiofile="temp-audio.m4a",
+    remove_temp=True
+)
