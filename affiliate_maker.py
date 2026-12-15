@@ -1,46 +1,74 @@
 import os
 import json
+import time
 import requests
 import edge_tts
 import asyncio
-from moviepy.editor import VideoFileClip, AudioFileClip, CompositeVideoClip, TextClip, concatenate_videoclips
+from PIL import Image
+from moviepy.editor import (
+    VideoFileClip, ImageClip, AudioFileClip,
+    CompositeVideoClip, TextClip, concatenate_videoclips
+)
 from google import genai
 
-# 1. AMBIL DATA DARI DASHBOARD
+# 1. AMBIL DAFTAR FILE MEDIA DARI DASHBOARD
 payload = json.loads(os.getenv("PAYLOAD_DATA", "{}"))
-product_name = payload.get("product_name", "Perabot Rumah Estetik")
-product_price = payload.get("product_price", "Murah Banget")
-product_selling_point = payload.get("selling_point", "Bikin rumah makin rapi dan hemat tempat")
-media_urls = payload.get("images", [])  # Sekarang berisi URL klip video MP4
+media_urls = payload.get("media", [])
 
 if not media_urls:
-    raise ValueError("Tidak ada klip video yang dikirim!")
+    raise ValueError("Tidak ada foto atau video yang dikirim!")
 
-# 2. GEMINI API: BUAT NASKAH VOICE-OVER & TEKS LAYAR
+W, H = 1080, 1920
+local_files = []
+gemini_inputs = []
+
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
+# 2. UNDUH MEDIA & SIAPKAN UNTUK DILIHAT LANGSUNG OLEH GEMINI VISION
+for i, url in enumerate(media_urls):
+    is_video = url.lower().endswith((".mp4", ".mov", ".webm"))
+    ext = ".mp4" if is_video else ".jpg"
+    local_path = f"input_{i}{ext}"
+
+    resp = requests.get(url, timeout=30)
+    with open(local_path, "wb") as f:
+        f.write(resp.content)
+
+    local_files.append((local_path, is_video))
+
+    if is_video:
+        # Upload video ke Gemini File API agar AI bisa menonton isinya
+        uploaded = client.files.upload(file=local_path)
+        while uploaded.state.name == "PROCESSING":
+            time.sleep(2)
+            uploaded = client.files.get(name=uploaded.name)
+        gemini_inputs.append(uploaded)
+    else:
+        # Buka foto langsung dengan PIL untuk dibaca Gemini Vision
+        img = Image.open(local_path).convert("RGB")
+        gemini_inputs.append(img)
+
+# 3. GEMINI VISION: ANALISIS PRODUK DARI VISUAL & BUAT NASKAH OTOMATIS
 prompt = f"""
-Buat naskah video TikTok Affiliate (gaya soft-selling, santai, ramah, durasi sekitar 15-25 detik) untuk akun 'Sudut Rapi':
-Nama Produk: {product_name}
-Harga: {product_price}
-Keunggulan: {product_selling_point}
-Jumlah Klip Video: {len(media_urls)}
+Lihat dan analisis foto/video produk yang dilampirkan ini secara detail (jenis produk, fungsi, desain, warna, dan manfaatnya untuk merapikan rumah).
+Buat naskah video TikTok Affiliate (gaya soft-selling, santai, ramah, relatable, durasi sekitar 15-25 detik) untuk akun 'Sudut Rapi':
+Jumlah Klip Visual: {len(local_files)}
 
 Format output HARUS JSON murni dengan struktur persis seperti ini:
 {{
-  "voice_over_script": "Teks narasi lengkap berbahasa Indonesia kasual untuk dibaca narator. Awali dengan hook masalah di rumah, jelaskan solusi dari produk ini, sebutkan harganya yang terjangkau, dan akhiri dengan ajakan klik keranjang kuning.",
+  "voice_over_script": "Teks narasi lengkap berbahasa Indonesia kasual untuk dibaca narator. Awali dengan hook masalah rumah yang berantakan/sempit, jelaskan produk yang terlihat di video/foto ini sebagai solusinya, sebutkan keunggulannya secara natural tanpa menyebut harga spesifik, dan akhiri dengan ajakan cek keranjang kuning.",
   "scene_texts": [
     "Teks singkat 3-5 kata untuk klip ke-1",
     "Teks singkat 3-5 kata untuk klip ke-2"
   ],
   "tiktok_caption": "Caption menarik untuk postingan TikTok lengkap dengan hashtag relevan seperti #sudutrapi #perabotrumah #racunshopee #homeorganizer"
 }}
-Pastikan jumlah item di 'scene_texts' sama persis dengan jumlah klip ({len(media_urls)}).
+Pastikan jumlah item di 'scene_texts' sama persis dengan jumlah media ({len(local_files)}).
 """
 
 response = client.models.generate_content(
     model="gemini-3.5-flash-lite",
-    contents=prompt,
+    contents=[*gemini_inputs, prompt],
     config={"response_mime_type": "application/json"}
 )
 script_data = json.loads(response.text)
@@ -49,7 +77,7 @@ print("=== CAPTION TIKTOK SIAP SALIN ===")
 print(script_data.get("tiktok_caption", ""))
 print("=================================")
 
-# 3. EDGE-TTS: GENERATE SUARA NARASI (VOICE-OVER)
+# 4. EDGE-TTS: GENERATE SUARA NARASI (VOICE-OVER)
 VOICE = "id-ID-GadisNeural"
 
 async def generate_speech(text, output_filename):
@@ -59,32 +87,15 @@ async def generate_speech(text, output_filename):
 audio_path = "voiceover.mp3"
 asyncio.run(generate_speech(script_data["voice_over_script"], audio_path))
 
-# 4. GABUNGKAN KLIP VIDEO BERGERAK & RENDER FULL-SCREEN (1080x1920)
+# 5. RAKIT VIDEO VERTIKAL FULL-SCREEN (1080x1920) DARI FOTO MAUPUN VIDEO
 audio_clip = AudioFileClip(audio_path)
 total_duration = audio_clip.duration
-num_clips = len(media_urls)
+num_clips = len(local_files)
 target_scene_dur = total_duration / num_clips
 
-W, H = 1080, 1920
 final_clips = []
 
-for i, vid_url in enumerate(media_urls):
-    local_vid_path = f"clip_{i}.mp4"
-    resp = requests.get(vid_url, timeout=30)
-    with open(local_vid_path, "wb") as f:
-        f.write(resp.content)
-
-    clip = VideoFileClip(local_vid_path).without_audio()
-
-    # Sesuaikan durasi tiap klip agar pas mengikuti panjang suara narator
-    if clip.duration >= target_scene_dur:
-        clip = clip.subclip(0, target_scene_dur)
-    else:
-        # Ulangi (loop) klip jika durasi klip mentah lebih pendek dari jatah narasi
-        loops = int(target_scene_dur // clip.duration) + 1
-        clip = concatenate_videoclips([clip] * loops).subclip(0, target_scene_dur)
-
-    # Crop & resize otomatis agar memenuhi layar vertikal 1080x1920 tanpa garis hitam
+def fit_fullscreen(clip):
     clip_ratio = clip.w / clip.h
     target_ratio = W / H
     if clip_ratio > target_ratio:
@@ -95,10 +106,22 @@ for i, vid_url in enumerate(media_urls):
         new_h = int(clip.w / target_ratio)
         y_center = clip.h / 2
         clip = clip.crop(y1=y_center - new_h / 2, y2=y_center + new_h / 2)
+    return clip.resize((W, H))
 
-    clip = clip.resize((W, H))
+for i, (path, is_video) in enumerate(local_files):
+    if is_video:
+        clip = VideoFileClip(path).without_audio()
+        if clip.duration >= target_scene_dur:
+            clip = clip.subclip(0, target_scene_dur)
+        else:
+            loops = int(target_scene_dur // clip.duration) + 1
+            clip = concatenate_videoclips([clip] * loops).subclip(0, target_scene_dur)
+        clip = fit_fullscreen(clip)
+    else:
+        clip = ImageClip(path).set_duration(target_scene_dur)
+        clip = fit_fullscreen(clip)
+        clip = clip.resize(lambda t: 1.0 + 0.05 * (t / target_scene_dur))
 
-    # Teks overlay gaya TikTok
     scene_texts = script_data.get("scene_texts", [])
     scene_text = scene_texts[i] if i < len(scene_texts) else ""
 
